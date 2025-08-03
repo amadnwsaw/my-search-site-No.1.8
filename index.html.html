@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NovaSeek</title>
+  <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700&family=Roboto&display=swap" rel="stylesheet" />
+  <style>
+    /* 以下省略樣式，請使用你原本的樣式 */
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="logo">NovaSeek</div>
+    <button id="authButton" title="登入/註冊">登入</button>
+    <div id="authPopup" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="authTitle"></div>
+  </header>
+
+  <div class="search-box">
+    <input type="text" id="searchInput" placeholder="輸入關鍵字..." autocomplete="off" />
+    <button id="searchBtn" title="搜尋">🔍</button>
+    <button id="voiceBtn" title="語音搜尋">🎤</button>
+  </div>
+
+  <div id="results"></div>
+
+  <button class="background-toggle" title="切換背景">切換背景</button>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.3.0/firebase-app.js";
+    import {
+      getAuth,
+      onAuthStateChanged,
+      createUserWithEmailAndPassword,
+      signInWithEmailAndPassword,
+      sendPasswordResetEmail,
+      signOut,
+      updateProfile
+    } from "https://www.gstatic.com/firebasejs/10.3.0/firebase-auth.js";
+    import {
+      getFirestore,
+      collection,
+      query,
+      getDocs
+    } from "https://www.gstatic.com/firebasejs/10.3.0/firebase-firestore.js";
+
+    // 你的 Firebase 設定
+    const firebaseConfig = {
+      apiKey: "AIzaSyA7K4x1Di_xUaVt7MF08LfumJxc10dqa3c",
+      authDomain: "sample-firebase-ai-app-df21b.firebaseapp.com",
+      projectId: "sample-firebase-ai-app-df21b",
+      storageBucket: "sample-firebase-ai-app-df21b.firebasestorage.app",
+      messagingSenderId: "762970139210",
+      appId: "1:762970139210:web:149e9ab5e9593a484cd4b3"
+    };
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const authButton = document.getElementById('authButton');
+    const authPopup = document.getElementById('authPopup');
+    const searchInput = document.getElementById('searchInput');
+    const searchBtn = document.getElementById('searchBtn');
+    const voiceBtn = document.getElementById('voiceBtn');
+    const resultsDiv = document.getElementById('results');
+
+    let isPopupOpen = false;
+    let isLoginMode = true;
+
+    authButton.addEventListener('click', e => {
+      e.stopPropagation();
+      if (isPopupOpen) closeAuthPopup();
+      else openAuthPopup();
+    });
+    document.addEventListener('click', () => {
+      if (isPopupOpen) closeAuthPopup();
+    });
+    authPopup.addEventListener('click', e => e.stopPropagation());
+
+    function openAuthPopup() {
+      isPopupOpen = true;
+      authPopup.classList.add('active');
+      renderAuthForm();
+      authPopup.focus();
+    }
+    function closeAuthPopup() {
+      isPopupOpen = false;
+      authPopup.classList.remove('active');
+    }
+
+    function updateAuthButton(user) {
+      if (user) {
+        if (user.photoURL) {
+          authButton.innerHTML = `<img src="${user.photoURL}" alt="User photo" />`;
+        } else if (user.displayName) {
+          authButton.textContent = user.displayName[0].toUpperCase();
+        } else if (user.email) {
+          authButton.textContent = user.email[0].toUpperCase();
+        } else {
+          authButton.textContent = "U";
+        }
+        authButton.title = "點擊查看帳號選項";
+      } else {
+        authButton.textContent = "登入";
+        authButton.title = "點擊登入或註冊";
+      }
+    }
+
+    function renderAuthForm() {
+      if (auth.currentUser) {
+        authPopup.innerHTML = `
+          <div><strong id="authTitle">使用者資訊</strong></div>
+          <div style="margin: 16px 0; font-weight: 600; font-size: 1.1rem; text-align:center;">
+            歡迎，${auth.currentUser.displayName || auth.currentUser.email}
+          </div>
+          <button id="logoutBtn">登出</button>
+        `;
+        document.getElementById('logoutBtn').addEventListener('click', logout);
+      } else if (isLoginMode) {
+        authPopup.innerHTML = `
+          <div><strong id="authTitle">登入 NovaSeek</strong></div>
+          <input type="email" id="email" placeholder="Email" autocomplete="username" />
+          <input type="password" id="password" placeholder="密碼" autocomplete="current-password" />
+          <button id="loginBtn">登入</button>
+          <div class="switch-mode" id="switchToRegister">還沒有帳號？註冊</div>
+          <div class="switch-mode" id="forgotPassword">忘記密碼？</div>
+          <small>使用 Firebase Email/Password 登入</small>
+        `;
+        document.getElementById('loginBtn').addEventListener('click', login);
+        document.getElementById('switchToRegister').addEventListener('click', () => switchMode(false));
+        document.getElementById('forgotPassword').addEventListener('click', showForgotPasswordForm);
+      } else {
+        authPopup.innerHTML = `
+          <div><strong id="authTitle">註冊 NovaSeek</strong></div>
+          <input type="text" id="name" placeholder="姓名" autocomplete="name" />
+          <input type="email" id="email" placeholder="Email" autocomplete="email" />
+          <input type="password" id="password" placeholder="密碼 (至少6字元)" autocomplete="new-password" />
+          <button id="registerBtn">註冊</button>
+          <div class="switch-mode" id="switchToLogin">已有帳號？登入</div>
+          <small>使用 Firebase Email/Password 註冊</small>
+        `;
+        document.getElementById('registerBtn').addEventListener('click', register);
+        document.getElementById('switchToLogin').addEventListener('click', () => switchMode(true));
+      }
+    }
+
+    function showForgotPasswordForm() {
+      authPopup.innerHTML = `
+        <div><strong id="authTitle">忘記密碼</strong></div>
+        <input type="email" id="resetEmail" placeholder="請輸入註冊的 Email" autocomplete="email" />
+        <button id="resetBtn">寄送重設密碼信</button>
+        <div class="switch-mode" id="backToLogin">回到登入</div>
+        <small>請確認輸入正確的 Email，系統將寄送密碼重設信件。</small>
+      `;
+      document.getElementById('resetBtn').addEventListener('click', resetPassword);
+      document.getElementById('backToLogin').addEventListener('click', () => switchMode(true));
+    }
+
+    function switchMode(toLogin) {
+      isLoginMode = toLogin;
+      renderAuthForm();
+    }
+
+    async function register() {
+      const name = document.getElementById('name').value.trim();
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+
+      if (!name || !email || password.length < 6) {
+        alert("請完整填寫姓名、Email，且密碼至少6字元。");
+        return;
+      }
+
+      try {
+        const userCredential = await createUserWithEmailAndPassword(auth, email, password);
+        await updateProfile(userCredential.user, { displayName: name });
+        alert("註冊成功，已自動登入！");
+        closeAuthPopup();
+      } catch (error) {
+        alert("註冊失敗：" + error.message);
+      }
+    }
+
+    async function login() {
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value;
+      if (!email || !password) {
+        alert("請輸入 Email 和密碼");
+        return;
+      }
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+        alert("登入成功！");
+        closeAuthPopup();
+      } catch (error) {
+        alert("登入失敗：" + error.message);
+      }
+    }
+
+    async function logout() {
+      await signOut(auth);
+      alert("已登出");
+      closeAuthPopup();
+    }
+
+    async function resetPassword() {
+      const email = document.getElementById('resetEmail').value.trim();
+      if (!email) {
+        alert("請輸入註冊的 Email");
+        return;
+      }
+      try {
+        await sendPasswordResetEmail(auth, email);
+        alert("密碼重設信件已寄出，請至信箱查看。");
+        switchMode(true);
+      } catch (error) {
+        alert("發送失敗：" + error.message);
+      }
+    }
+
+    onAuthStateChanged(auth, user => {
+      updateAuthButton(user);
+    });
+
+    async function search(keyword) {
+      resultsDiv.innerHTML = "";
+      if (!keyword) return;
+
+      const colRef = collection(db, "items"); // 改成你的集合名稱
+
+      try {
+        const snapshot = await getDocs(colRef);
+        const results = [];
+
+        snapshot.forEach(doc => {
+          const data = doc.data();
+          if (
+            (data.title && data.title.toLowerCase().includes(keyword.toLowerCase())) ||
+            (data.description && data.description.toLowerCase().includes(keyword.toLowerCase()))
+          ) {
+            results.push({ id: doc.id, ...data });
+          }
+        });
+
+        if (results.length === 0) {
+          resultsDiv.innerHTML = `<p style="text-align:center; margin-top:30px; color:#666;">找不到相關資料</p>`;
+          return;
+        }
+
+        results.forEach(item => {
+          const card = document.createElement('div');
+          card.className = 'item';
+          card.innerHTML = `
+            <img src="${item.image || 'https://via.placeholder.com/400x160?text=No+Image'}" alt="${item.title}" onerror="this.src='https://via.placeholder.com/400x160?text=No+Image';" />
+            <div class="item-content">
+              <h3>${item.title}</h3>
+              <p>${item.description || ''}</p>
+              <small>${item.category || ''}</small>
+            </div>
+          `;
+          resultsDiv.appendChild(card);
+        });
+      } catch (error) {
+        resultsDiv.innerHTML = `<p style="text-align:center; margin-top:30px; color:#f55;">搜尋失敗，請稍後再試。</p>`;
+        console.error("搜尋錯誤：", error);
+      }
+    }
+
+    searchBtn.addEventListener('click', () => {
+      search(searchInput.value.trim());
+    });
+    searchInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        search(searchInput.value.trim());
+      }
+    });
+
+    if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const recognition = new SpeechRecognition();
+      recognition.lang = 'zh-TW';
+      recognition.continuous = false;
+      recognition.interimResults = false;
+
+      voiceBtn.addEventListener('click', () => {
+        recognition.start();
+        voiceBtn.textContent = '🎙️ 請說話...';
+        voiceBtn.disabled = true;
+      });
+      recognition.onresult = event => {
+        const transcript = event.results[0][0].transcript;
+        searchInput.value = transcript;
+        search(transcript);
+        voiceBtn.textContent = '🎤';
+        voiceBtn.disabled = false;
+      };
+      recognition.onerror = () => {
+        voiceBtn.textContent = '🎤';
+        voiceBtn.disabled = false;
+      };
+    } else {
+      voiceBtn.style.display = 'none';
+    }
+
+    const backgrounds = [
+      "url('https://images.unsplash.com/photo-1446776811953-b23d57bd21aa?auto=format&fit=crop&w=1920&q=80')",
+      "url('https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1920&q=80')",
+      "url('https://images.unsplash.com/photo-1517511620798-cec17d428bc0?auto=format&fit=crop&w=1920&q=80')",
+      "linear-gradient(135deg, #0f2027, #203a43, #2c5364)",
+      "#0a0a1a"
+    ];
+    let bgIndex = 0;
+    const bgBtn = document.querySelector('.background-toggle');
+
+    function updateBackground() {
+      document.body.style.background = backgrounds[bgIndex];
+    }
+    bgBtn.addEventListener('click', () => {
+      bgIndex = (bgIndex + 1) % backgrounds.length;
+      updateBackground();
+    });
+    updateBackground();
+  </script>
+</body>
+</html>
+
+
